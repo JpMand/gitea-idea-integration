@@ -1,5 +1,6 @@
 package com.github.jpmand.idea.plugin.gitea.pullrequest.ui.toolwindow
 
+import com.github.jpmand.idea.plugin.gitea.GiteaRepositoriesManager
 import com.github.jpmand.idea.plugin.gitea.api.models.GiteaPullRequest
 import com.github.jpmand.idea.plugin.gitea.api.models.GiteaUser
 import com.github.jpmand.idea.plugin.gitea.authentication.account.GiteaAccountManager
@@ -10,6 +11,9 @@ import com.github.jpmand.idea.plugin.gitea.pullrequest.data.GiteaPRDataContext
 import com.github.jpmand.idea.plugin.gitea.pullrequest.data.GiteaPRDataContextHolder
 import com.github.jpmand.idea.plugin.gitea.pullrequest.data.GiteaPRRepository
 import com.github.jpmand.idea.plugin.gitea.pullrequest.diff.GiteaPRDiffTarget
+import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.action.canCreatePullRequest
+import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.create.GiteaPRCreateComponentFactory
+import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.create.GiteaPRCreateViewModel
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.list.GiteaPRListPanel
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.list.GiteaPRListViewModel
 import com.github.jpmand.idea.plugin.gitea.ui.GiteaSettingsConfigurable
@@ -19,12 +23,16 @@ import com.intellij.collaboration.ui.codereview.diff.model.DiffViewerScrollReque
 import com.intellij.collaboration.ui.icon.AsyncImageIconsProvider
 import com.intellij.collaboration.ui.icon.CachingIconsProvider
 import com.intellij.diff.util.Side
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorOpenRequest
 import com.intellij.openapi.options.ShowSettingsUtil
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.ui.SimpleTextAttributes
@@ -33,6 +41,7 @@ import com.intellij.ui.content.Content
 import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerListener
 import com.intellij.util.ui.UIUtil
+import git4idea.GitBranch
 import kotlinx.coroutines.*
 import javax.swing.JComponent
 
@@ -64,15 +73,43 @@ class GiteaPRToolWindowController(
 
     private class DetailTab(val content: Content, val scope: CoroutineScope, val tab: GiteaPRDetailsTab, val pr: GiteaPullRequest)
 
+    private var currentRepository: GiteaPRRepository? = null
+    private var currentListVm: GiteaPRListViewModel? = null
+
+    private class CreateTab(val content: Content, val vm: GiteaPRCreateViewModel)
+
+    private var createTab: CreateTab? = null
+
     private val detailTabs = LinkedHashMap<Int, DetailTab>()
 
+    /**
+     * The "+" in the tool window's header, set once in `init` (so declared before it), like the GitHub
+     * plugin's: it shows only while the PR context can create pull requests (not read-only without an
+     * account).
+     */
+    private val newPullRequestAction = object : DumbAwareAction(
+        GiteaBundle.messagePointer("pull.request.create.tab"),
+        GiteaBundle.messagePointer("pull.request.create.action.description"),
+        AllIcons.General.Add,
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabledAndVisible = canCreatePullRequest(project)
+        }
+
+        override fun actionPerformed(e: AnActionEvent) = openCreateTab(null)
+    }
+
     init {
+        toolWindow.setTitleActions(listOf(newPullRequestAction))
         cm.addContentManagerListener(object : ContentManagerListener {
             override fun contentRemoveQuery(event: ContentManagerEvent) {
                 if (event.content === listContent) event.consume()
             }
 
             override fun contentRemoved(event: ContentManagerEvent) {
+                if (createTab?.content === event.content) createTab = null
                 val entry = detailTabs.entries.firstOrNull { it.value.content === event.content } ?: return
                 LOG.debug("Closed the details tab of PR #${entry.key}")
                 detailTabs.remove(entry.key)
@@ -88,12 +125,16 @@ class GiteaPRToolWindowController(
         cs.launch {
             project.service<GiteaPRShowDiffRequests>().requests.collect { req -> handleShowDiff(req) }
         }
+        cs.launch {
+            project.service<GiteaPRCreateRequests>().requests.collect { req -> openCreateTab(req.head) }
+        }
     }
 
     private fun updateContent(ctx: GiteaPRDataContext?) {
         when {
             ctx == null -> {
                 closeAllDetailTabs()
+                closeCreateTab()
                 closeAllTimelineEditors()
                 showEmptyState()
             }
@@ -107,6 +148,7 @@ class GiteaPRToolWindowController(
                     previous.repo.getWebURI() == ctx.repo.getWebURI()
                 ) openPullRequests() else null
                 closeAllDetailTabs()
+                closeCreateTab()
                 closeAllTimelineEditors()
                 val repository = rebuildListTab(ctx)
                 if (reopen != null) reopenPullRequests(ctx, repository, reopen)
@@ -153,6 +195,8 @@ class GiteaPRToolWindowController(
 
         val repository = GiteaPRRepository(ctx)
         val listVm = GiteaPRListViewModel(panelCs, repository)
+        currentRepository = repository
+        currentListVm = listVm
         val avatarIconsProvider =
             CachingIconsProvider(AsyncImageIconsProvider<GiteaUser>(panelCs, GiteaImageLoader(ctx.api, ctx.avatarImages)))
         val listPanel = GiteaPRListPanel(
@@ -160,6 +204,7 @@ class GiteaPRToolWindowController(
             repositoryName = ctx.repo.repositoryPath.toString(),
             repositoryWebUrl = ctx.repo.getWebURI().toString(),
             onPROpenRequested = { pr -> openPullRequest(ctx, repository, pr) },
+            onCreateRequested = if (ctx.isAnonymous) null else ({ openCreateTab(null) }),
             // In the controller's scope: saving the new token rebuilds this list, cancelling panelCs.
             logInAgain = ctx.account?.let { GiteaHttpStatusErrorAction.LogInAgain(project, cs, it, service<GiteaAccountManager>()) }
                 ?: GiteaHttpStatusErrorAction.LogIn(project, cs, ctx.repo.serverPath),
@@ -209,6 +254,57 @@ class GiteaPRToolWindowController(
         cm.addContent(content)
         cm.setSelectedContent(content, true)
         return tab
+    }
+
+    /**
+     * Opens the "New Pull Request" tab, or focuses it and switches its head to [head] when given. It
+     * creates the pull request on the PR context's repository and remote; after that, the new pull
+     * request opens like one picked from the list.
+     */
+    private fun openCreateTab(head: GitBranch?) {
+        val ctx = currentCtx?.takeUnless { it.isAnonymous } ?: return
+        val repository = currentRepository ?: return
+        toolWindow.activate(null)
+        createTab?.let { tab ->
+            if (head != null) tab.vm.setHeadBranch(head)
+            cm.setSelectedContent(tab.content, true)
+            return
+        }
+        val mapping = project.service<GiteaRepositoriesManager>().knownRepositoriesState.value.firstOrNull {
+            it.repository.repositoryPath == ctx.repo.repositoryPath && it.repository.serverPath.equals(ctx.repo.serverPath, ignoreProtocol = true)
+        }
+        if (mapping == null) {
+            LOG.warn("No git repository for ${ctx.repo}, can't create a pull request")
+            return
+        }
+        LOG.info("Opening the New Pull Request tab for ${ctx.repo} (head ${head?.name ?: "current branch"})")
+        val tabJob = SupervisorJob(cs.coroutineContext[Job])
+        val tabScope = CoroutineScope(cs.coroutineContext + tabJob)
+        val vm = GiteaPRCreateViewModel(project, tabScope, repository, mapping, head) { pr ->
+            closeCreateTab()
+            currentListVm?.refresh()
+            openPullRequest(ctx, repository, pr)
+        }
+        val component = GiteaPRCreateComponentFactory.create(
+            tabScope, vm,
+            onOpenPullRequest = { pr -> openPullRequest(ctx, repository, pr) },
+            onCancel = ::closeCreateTab,
+        )
+        val content = cm.factory.createContent(component, GiteaBundle.message("pull.request.create.tab"), false).apply {
+            description = GiteaBundle.message("pull.request.create.tab.description", ctx.repo.repositoryPath.toString())
+            isCloseable = true
+            isPinnable = false
+            setDisposer { tabJob.cancel() }
+        }
+        createTab = CreateTab(content, vm)
+        cm.addContent(content)
+        cm.setSelectedContent(content, true)
+    }
+
+    private fun closeCreateTab() {
+        val tab = createTab ?: return
+        createTab = null
+        cm.removeContent(tab.content, true)
     }
 
     /** Opens a PR from the list: both the Details tab and the Conversation timeline editor, not

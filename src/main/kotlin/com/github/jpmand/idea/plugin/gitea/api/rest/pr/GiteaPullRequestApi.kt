@@ -6,6 +6,7 @@ import com.github.jpmand.idea.plugin.gitea.api.rest.dto.ChangedFile
 import com.github.jpmand.idea.plugin.gitea.api.rest.dto.Comment
 import com.github.jpmand.idea.plugin.gitea.api.rest.dto.Commit
 import com.github.jpmand.idea.plugin.gitea.api.rest.dto.CreateIssueCommentOption
+import com.github.jpmand.idea.plugin.gitea.api.rest.dto.CreatePullRequestOption
 import com.github.jpmand.idea.plugin.gitea.api.rest.dto.CreatePullReviewCommentReplyOptions
 import com.github.jpmand.idea.plugin.gitea.api.rest.dto.CreatePullReviewOptions
 import com.github.jpmand.idea.plugin.gitea.api.rest.dto.DismissPullReviewOptions
@@ -97,6 +98,18 @@ suspend fun GiteaApi.repoListPinnedPullRequests(owner: String, repo: String): Li
   return withContext(Dispatchers.IO){
     with(rest){
       request.loadJsonList<PullRequest>()
+    }
+  }.body()
+}
+
+/** POST /repos/{owner}/{repo}/pulls — open a pull request from [CreatePullRequestOption.head] into its base. */
+@Suppress("UnstableApiUsage")
+suspend fun GiteaApi.repoCreatePullRequest(owner: String, repo: String, body: CreatePullRequestOption): PullRequest {
+  val uri = server.restApiUri().resolveRelative("repos/$owner/$repo/pulls")
+  val request = rest.postJson(uri, body).build()
+  return withContext(Dispatchers.IO) {
+    with(rest) {
+      request.loadJsonValue<PullRequest>()
     }
   }.body()
 }

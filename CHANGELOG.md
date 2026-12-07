@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Create pull requests from the IDE: Git ▸ Create Gitea Pull Request…, the branches popup, or the "+" of the Pull
+  Requests tool window. Pick the base branch, edit the title and description (prefilled from the commits and the
+  repository's PR template), mark it as work in progress, request reviewers and add labels, with a preview of the
+  commits and changed files. A branch that isn't pushed yet is pushed on create, and an already open pull request
+  for the same branches is linked instead.
+
 ### Fixed
 
 - Fix an IDE error ("Attempt to take write-intent lock") when opening the Submit Review popup, and the same error

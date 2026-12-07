@@ -55,6 +55,8 @@ class GiteaPRListPanel(
     private val repositoryName: @NlsSafe String,
     private val repositoryWebUrl: String,
     private val onPROpenRequested: (GiteaPullRequest) -> Unit,
+    /** Opens the "New Pull Request" tab; null in a read-only (anonymous) context, which can't create one. */
+    private val onCreateRequested: (() -> Unit)?,
     /** Offered instead of Retry when loading fails for want of a (valid) token: log in again, or log in. */
     private val logInAgain: Action? = null,
 ) {
@@ -92,6 +94,10 @@ class GiteaPRListPanel(
             add(GiteaPRCopyLinkAction())
             addSeparator()
             add(GiteaPROpenRepositoryAction(repositoryWebUrl))
+            if (onCreateRequested != null) add(object : DumbAwareAction(GiteaBundle.message("pull.request.create.action")) {
+                override fun getActionUpdateThread() = ActionUpdateThread.BGT
+                override fun actionPerformed(e: AnActionEvent) = onCreateRequested()
+            })
             add(object : DumbAwareAction(GiteaBundle.message("pull.request.action.refresh")) {
                 override fun getActionUpdateThread() = ActionUpdateThread.BGT
                 override fun actionPerformed(e: AnActionEvent) = vm.refresh()

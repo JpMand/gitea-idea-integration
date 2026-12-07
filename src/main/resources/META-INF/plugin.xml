@@ -115,5 +115,14 @@
             <override-text place="MainMenu"/>
             <override-text place="popup@GoToAction"/>
         </action>
+        <action id="Gitea.Create.Pull.Request"
+                class="com.github.jpmand.idea.plugin.gitea.pullrequest.ui.action.GiteaCreatePullRequestAction"
+                icon="com.github.jpmand.idea.plugin.gitea.GiteaIcons.Logo">
+            <add-to-group group-id="Git.MainMenu" anchor="after" relative-to-action="Vcs.Push"/>
+        </action>
+        <action id="Gitea.Create.Pull.Request.From.Branch"
+                class="com.github.jpmand.idea.plugin.gitea.pullrequest.ui.action.GiteaCreatePullRequestFromBranchAction">
+            <add-to-group group-id="Git.Branch.Backend" anchor="last"/>
+        </action>
     </actions>
 </idea-plugin>
