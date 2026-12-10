@@ -19,6 +19,7 @@ import com.intellij.collaboration.ui.codereview.comment.CodeReviewTextEditingVie
 import com.intellij.collaboration.ui.codereview.timeline.StatusMessageComponentFactory
 import com.intellij.collaboration.ui.codereview.timeline.StatusMessageType
 import com.intellij.collaboration.ui.codereview.timeline.TimelineDiffComponentFactory
+import com.intellij.collaboration.ui.html.AsyncHtmlImageLoader
 import com.intellij.collaboration.ui.icon.IconsProvider
 import com.intellij.diff.util.LineRange
 import com.intellij.ide.BrowserUtil
@@ -77,6 +78,8 @@ class GiteaPRTimelineItemComponentFactory(
     private val avatars: IconsProvider<GiteaUser>,
     /** Renders a body to sanitized HTML via the server; null on failure (keep the fallback). */
     private val renderMarkdown: suspend (String) -> String?,
+    /** Loads the images of rendered bodies through the PR's API client, see [commentBodyPane]. */
+    private val htmlImageLoader: AsyncHtmlImageLoader,
     /** The signed-in account's login — gates the edit/delete controls to a comment's own author
      * (Gitea's API exposes no `viewerCanUpdate`-style flag, so this is a client-side check). Null
      * when read anonymously: then no comment gets them. */
@@ -133,7 +136,7 @@ class GiteaPRTimelineItemComponentFactory(
      */
     private fun review(cs: CoroutineScope, item: GiteaPRTimelineItemViewModel.Review): JComponent {
         val threads = item.threads.mapNotNull { thread -> threadItem(cs, thread) }
-        val body = item.body?.takeIf { it.isNotBlank() }?.let { commentBodyPane(cs, it, renderMarkdown) }
+        val body = item.body?.takeIf { it.isNotBlank() }?.let { commentBodyPane(cs, it, renderMarkdown, htmlImageLoader) }
         val actions = urlActions(item.htmlUrl, "pull.request.action.view.review.in.browser", "pull.request.action.copy.review.url")
         body?.let { installMenu(it, actions) }
         val content = if (body == null && threads.isEmpty()) {
@@ -263,7 +266,7 @@ class GiteaPRTimelineItemComponentFactory(
         authorLogin: String?,
         body: String?,
     ): Pair<JComponent, JComponent?> {
-        val pane = commentBodyPane(cs, body, renderMarkdown)
+        val pane = commentBodyPane(cs, body, renderMarkdown, htmlImageLoader)
         if (id <= 0 || currentUserLogin == null || authorLogin != currentUserLogin) return pane to null
 
         val editVmFlow = MutableStateFlow<CodeReviewTextEditingViewModel?>(null)

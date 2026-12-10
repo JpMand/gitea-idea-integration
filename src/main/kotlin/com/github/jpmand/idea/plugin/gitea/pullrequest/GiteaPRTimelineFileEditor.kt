@@ -40,14 +40,17 @@ class GiteaPRTimelineFileEditor(
     private val cs = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val vm = GiteaPRTimelineViewModel(cs, project, file.pr, file.repository)
+    /** Loads avatars and the images in comment bodies, with the account's token when the image is on its server. */
+    private val imageLoader = GiteaImageLoader(file.ctx.api, file.ctx.avatarImages)
     private val avatarIconsProvider =
-        CachingIconsProvider(AsyncImageIconsProvider<GiteaUser>(cs, GiteaImageLoader(file.ctx.api, file.ctx.avatarImages)))
+        CachingIconsProvider(AsyncImageIconsProvider<GiteaUser>(cs, imageLoader))
     private val itemFactory = GiteaPRTimelineItemComponentFactory(
         project, avatarIconsProvider, { m ->
             if(file.ctx.isAnonymous) { GiteaUtil.safeConvertMarkdownToHtml(m) }
             //Not anonymous, delegate to server render
             file.ctx.api.renderMarkdownAsHtml(file.repository.repositoryCoordinates.repositoryPath.toString(),"comment",m)
         },
+        htmlImageLoader = imageLoader,
         currentUserLogin = file.ctx.account?.name,
         readOnly = file.ctx.isAnonymous,
         actionScope = cs,

@@ -48,16 +48,28 @@ class GiteaImageLoader(
         return if (width > AVATAR_SIZE) ImageUtil.scaleImage(image, AVATAR_SIZE, AVATAR_SIZE * image.getHeight(null) / width) else image
     }
 
+    /**
+     * An `<img>` of a comment body. The token goes along only when [src] is on the account's server
+     * (see `GiteaApi`), so an image hosted elsewhere is fetched anonymously. A relative [src], such as
+     * the `/attachments/<uuid>` links Gitea writes, is taken against [baseUrl] or else the server.
+     */
     override suspend fun load(baseUrl: URL?, src: String): Image =
         try {
-            val uri = URI.create(src)
-            api.rest.loadImage(uri.toString())
+            api.rest.loadImage(resolveImageSrc(baseUrl, src).toString())
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             LOG.warn("Failed to load the image from src $src", e)
             throw e
         }
+
+    private fun resolveImageSrc(baseUrl: URL?, src: String): URI {
+        val uri = URI.create(src)
+        if (uri.isAbsolute) return uri
+        // The trailing slash keeps a server sub-path for a src without a leading slash.
+        val base = baseUrl?.toURI() ?: URI.create(api.server.toString().trimEnd('/') + "/")
+        return base.resolve(uri)
+    }
 
     override fun createBaseIcon(key: GiteaUser?, iconSize: Int): Icon =
         IconUtil.resizeSquared(CollaborationToolsIcons.Review.DefaultAvatar, iconSize)
