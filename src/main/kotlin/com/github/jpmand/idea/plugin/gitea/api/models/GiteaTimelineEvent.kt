@@ -44,6 +44,15 @@ fun TimelineComment.toTimelineItemOrNull(): GiteaTimelineItem? {
         return "#$number" + (issue.title?.let { " $it" } ?: "")
     }
 
+    fun isTitleChangeOnlyWIPChange(): Boolean {
+        return (oldTitle?.replace(Regex("""^\s*(WIP:|\[WIP])\s*""", RegexOption.IGNORE_CASE),"")
+            .contentEquals(newTitle?.replace(Regex("""^\s*(WIP:|\[WIP])\s*""", RegexOption.IGNORE_CASE),"")))
+    }
+
+    fun isNewTitleDraftStatus(): Boolean {
+        return newTitle?.contains(Regex("""^\s*(WIP:|\[WIP])\s*""", RegexOption.IGNORE_CASE)) ?: false
+    }
+
     return when (type) {
         "close" -> event(GiteaTimelineItem.Event.Kind.CLOSED)
         "reopen" -> event(GiteaTimelineItem.Event.Kind.REOPENED)
@@ -63,7 +72,7 @@ fun TimelineComment.toTimelineItemOrNull(): GiteaTimelineItem? {
             else GiteaTimelineItem.Event.Kind.REVIEW_REQUESTED,
         )
         "dismiss_review" -> event(GiteaTimelineItem.Event.Kind.REVIEW_DISMISSED)
-        "change_title" -> event(GiteaTimelineItem.Event.Kind.TITLE_CHANGED)
+        "change_title" -> if(isTitleChangeOnlyWIPChange()){if (isNewTitleDraftStatus()){ event(GiteaTimelineItem.Event.Kind.MARKED_AS_WIP)}else {event(GiteaTimelineItem.Event.Kind.MARKED_AS_READY)}} else{event(GiteaTimelineItem.Event.Kind.TITLE_CHANGED)}
         "change_target_branch" -> event(GiteaTimelineItem.Event.Kind.BASE_BRANCH_CHANGED)
         "delete_branch" -> event(GiteaTimelineItem.Event.Kind.HEAD_BRANCH_DELETED)
         "lock" -> event(GiteaTimelineItem.Event.Kind.LOCKED)

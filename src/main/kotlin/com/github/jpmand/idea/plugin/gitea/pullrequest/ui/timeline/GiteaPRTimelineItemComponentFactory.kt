@@ -26,11 +26,8 @@ import com.intellij.diff.util.LineRange
 import com.intellij.ide.BrowserUtil
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
-import com.intellij.openapi.actionSystem.ActionManager
-import com.intellij.openapi.actionSystem.ActionUpdateThread
-import com.intellij.openapi.actionSystem.AnAction
-import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.application.UI
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.diff.impl.patch.PatchHunkUtil
 import com.intellij.openapi.diff.impl.patch.PatchReader
@@ -41,6 +38,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.HtmlBuilder
 import com.intellij.openapi.util.text.HtmlChunk
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vcs.VcsDataKeys
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
@@ -48,17 +46,17 @@ import com.intellij.ui.RoundedLineBorder
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.panels.Wrapper
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.text.DateFormatUtil
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
+import git4idea.GitRevisionNumber
+import git4idea.GitVcs
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
@@ -68,6 +66,7 @@ import java.awt.event.MouseEvent
 import java.util.*
 import javax.swing.JComponent
 import javax.swing.JPanel
+import kotlin.math.roundToInt
 
 private val LOG = logger<GiteaPRTimelineItemComponentFactory>()
 
@@ -116,7 +115,7 @@ class GiteaPRTimelineItemComponentFactory(
     fun create(cs: CoroutineScope, item: GiteaPRTimelineItemViewModel): JComponent = when (item) {
         is GiteaPRTimelineItemViewModel.Comment -> comment(cs, item)
         is GiteaPRTimelineItemViewModel.Review -> review(cs, item)
-        is GiteaPRTimelineItemViewModel.Commits -> commits(item)
+        is GiteaPRTimelineItemViewModel.Commits -> commits(cs, item)
         is GiteaPRTimelineItemViewModel.Event -> event(cs, item)
     }
 
@@ -173,10 +172,10 @@ class GiteaPRTimelineItemComponentFactory(
         StatusMessageType.SECONDARY_INFO -> JBColor.namedColor("Review.MetaInfo.StatusLine.Gray", ColorUtil.fromHex("9AA7B0B3"))
     }
 
-    private fun commits(item: GiteaPRTimelineItemViewModel.Commits): JComponent {
+    private fun commits(cs: CoroutineScope, item: GiteaPRTimelineItemViewModel.Commits): JComponent {
         // One status line around the whole list, as in the GitHub plugin, not one per commit.
         val list = VerticalListPanel(4).apply {
-            item.commits.forEach { c -> add(commitRow(c)) }
+            item.commits.forEach { c -> add(commitRow(c, cs)) }
         }
         val action = GiteaBundle.message(
             if (item.commits.size == 1) "pull.request.timeline.commit.added.one"
@@ -192,23 +191,50 @@ class GiteaPRTimelineItemComponentFactory(
                 titleTextPane(actorName(item.actor, item.rawActor), item.actor?.htmlUrl, item.timestamp, false, action = HtmlChunk.text(action)),
                 null,
             )
+            maxContentWidth = null
         }
     }
 
     /** One commit: hash (linked, opens the commit) + message title (plain text, not a link) on
      * the first row, committer + commit time (formatted like the item headers) on a second. A title
      * too long for the width there is ends in "…", the whole of it in its tooltip. */
-    private fun commitRow(c: GiteaTimelineItem.Commit): JComponent {
+    private fun commitRow(c: GiteaTimelineItem.Commit, cs: CoroutineScope): JComponent {
         val titleRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
             isOpaque = false
-            add(ActionLink(c.shortSha) { onOpenCommit(c.sha) }, BorderLayout.WEST)
-            add(JBLabel(c.messageTitle).apply { toolTipText = c.messageTitle }, BorderLayout.CENTER)
+
+            //Prepare sha link actions
+            val linkAction = ActionLink(c.shortSha) { onOpenCommit(c.sha) }
+            installMenu(linkAction, listOfNotNull(
+                ActionManager.getInstance().getAction("Vcs.Log.SelectInLog"),
+                c.htmlUrl?.let { url -> simpleAction("pull.request.action.open.commit.in.browser"){
+                    BrowserUtil.browse(url)
+                } }
+            ))
+
+            //Add sha link component while providing event data for Show In Vcs Log Action
+            add(UiDataProvider.wrapComponent(linkAction){
+                sink ->
+                sink[VcsDataKeys.VCS] = GitVcs.getKey()
+                sink[VcsDataKeys.VCS_REVISION_NUMBER] = GitRevisionNumber(c.sha)
+            }, BorderLayout.WEST)
+
+            //Render markdown
+            cs.launch {
+                val html = withContext(Dispatchers.Default) {
+                    renderMarkdown(c.messageTitle)
+                } ?: return@launch
+                withContext(Dispatchers.UI) {
+                    add(SimpleHtmlPane(html).apply {
+                        toolTipText = c.messageTitle
+                    }, BorderLayout.CENTER)
+                }
+            }
         }
         val metaRow = JBLabel("${actorName(c.actor, c.rawAuthor)} ${DateFormatUtil.formatPrettyDateTime(c.timestamp)}").apply {
             foreground = UIUtil.getContextHelpForeground()
             font = JBFont.small()
         }
-        return VerticalListPanel(0).apply { add(withoutMinimumWidth(titleRow)); add(metaRow) }
+        return VerticalListPanel(0).apply { add(titleRow); add(metaRow) }
     }
 
     /**
@@ -224,7 +250,7 @@ class GiteaPRTimelineItemComponentFactory(
                 HtmlChunk.link(COMMIT_LINK_PREFIX + sha, sha.take(7)),
             )
         } else {
-            HtmlChunk.text(eventText(item))
+            HtmlChunk.raw(eventText(item))
         }
         return chatItem(item, emptyContent(), emptyList(), action = action)
     }
@@ -252,6 +278,7 @@ class GiteaPRTimelineItemComponentFactory(
             { size -> avatars.getIcon(item.actor, size) },
             content,
         ) {
+            maxContentWidth = (JBUIScale.DEF_SYSTEM_FONT_SIZE * 60).roundToInt()
             withHeader(
                 titleTextPane(actorName(item.actor), item.actor?.htmlUrl, item.timestamp, edited, action, menu = actions),
                 actionsPanel,
@@ -645,6 +672,8 @@ class GiteaPRTimelineItemComponentFactory(
         GiteaTimelineItem.Event.Kind.REVIEW_REQUEST_REMOVED ->
             GiteaBundle.message("pull.request.timeline.event.review.request.removed", item.user?.login ?: "")
         GiteaTimelineItem.Event.Kind.REVIEW_DISMISSED -> GiteaBundle.message("pull.request.timeline.event.review.dismissed")
+        GiteaTimelineItem.Event.Kind.MARKED_AS_READY -> GiteaBundle.message("pull.request.timeline.event.ready")
+        GiteaTimelineItem.Event.Kind.MARKED_AS_WIP -> GiteaBundle.message("pull.request.timeline.event.wip")
         GiteaTimelineItem.Event.Kind.TITLE_CHANGED -> GiteaBundle.message("pull.request.timeline.event.title.changed", item.oldValue ?: "n/a", item.newValue ?: "n/a")
         GiteaTimelineItem.Event.Kind.BASE_BRANCH_CHANGED ->
             GiteaBundle.message("pull.request.timeline.event.base.changed", item.oldValue ?: "", item.newValue ?: "")
