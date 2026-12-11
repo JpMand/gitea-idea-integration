@@ -43,17 +43,21 @@ class GiteaImageLoader(
         }
 
     private suspend fun loadAvatar(uri: String): Image {
-        val image = load(null, uri)
+        val image = fetch(null, uri)
         val width = image.getWidth(null)
         return if (width > AVATAR_SIZE) ImageUtil.scaleImage(image, AVATAR_SIZE, AVATAR_SIZE * image.getHeight(null) / width) else image
     }
 
     /**
-     * An `<img>` of a comment body. The token goes along only when [src] is on the account's server
-     * (see `GiteaApi`), so an image hosted elsewhere is fetched anonymously. A relative [src], such as
-     * the `/attachments/<uuid>` links Gitea writes, is taken against [baseUrl] or else the server.
+     * An `<img>` of a comment body, as a [SmoothScalingImage] so that it stays legible when the pane
+     * shrinks it to fit. The token goes along only when [src] is on the account's server (see
+     * `GiteaApi`), so an image hosted elsewhere is fetched anonymously. A relative [src], such as the
+     * `/attachments/<uuid>` links Gitea writes, is taken against [baseUrl] or else the server.
      */
     override suspend fun load(baseUrl: URL?, src: String): Image =
+        SmoothScalingImage(ImageUtil.toBufferedImage(fetch(baseUrl, src)))
+
+    private suspend fun fetch(baseUrl: URL?, src: String): Image =
         try {
             api.rest.loadImage(resolveImageSrc(baseUrl, src).toString())
         } catch (ce: CancellationException) {
