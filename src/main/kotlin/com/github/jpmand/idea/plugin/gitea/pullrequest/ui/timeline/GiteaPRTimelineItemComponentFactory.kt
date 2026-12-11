@@ -8,6 +8,7 @@ import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.comment.GiteaPRSubmitt
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.commentBodyPane
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.createThreadCommentsPanel
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.withSuggestion
+import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.withoutMinimumWidth
 import com.github.jpmand.idea.plugin.gitea.util.GiteaBundle
 import com.intellij.collaboration.messages.CollaborationToolsBundle
 import com.intellij.collaboration.ui.*
@@ -58,6 +59,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
@@ -194,17 +196,19 @@ class GiteaPRTimelineItemComponentFactory(
     }
 
     /** One commit: hash (linked, opens the commit) + message title (plain text, not a link) on
-     * the first row, committer + commit time (formatted like the item headers) on a second. */
+     * the first row, committer + commit time (formatted like the item headers) on a second. A title
+     * too long for the width there is ends in "…", the whole of it in its tooltip. */
     private fun commitRow(c: GiteaTimelineItem.Commit): JComponent {
-        val titleRow = HorizontalListPanel(6).apply {
-            add(ActionLink(c.shortSha) { onOpenCommit(c.sha) })
-            add(JBLabel(c.messageTitle))
+        val titleRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+            isOpaque = false
+            add(ActionLink(c.shortSha) { onOpenCommit(c.sha) }, BorderLayout.WEST)
+            add(JBLabel(c.messageTitle).apply { toolTipText = c.messageTitle }, BorderLayout.CENTER)
         }
         val metaRow = JBLabel("${actorName(c.actor, c.rawAuthor)} ${DateFormatUtil.formatPrettyDateTime(c.timestamp)}").apply {
             foreground = UIUtil.getContextHelpForeground()
             font = JBFont.small()
         }
-        return VerticalListPanel(0).apply { add(titleRow); add(metaRow) }
+        return VerticalListPanel(0).apply { add(withoutMinimumWidth(titleRow)); add(metaRow) }
     }
 
     /**
@@ -541,7 +545,8 @@ class GiteaPRTimelineItemComponentFactory(
         val diffComponent = TimelineDiffComponentFactory.createDiffComponentIn(
             cs, project, EditorFactory.getInstance(), truncatedHunk, anchorRange,
         )
-        return TimelineDiffComponentFactory.createDiffWithHeader(cs, path, flowOf(ActionListener { onFileNameClick() }), diffComponent)
+        // Code doesn't wrap: without this, a long line would widen the thread, and the comments under it with it.
+        return withoutMinimumWidth(TimelineDiffComponentFactory.createDiffWithHeader(cs, path, flowOf(ActionListener { onFileNameClick() }), diffComponent))
     }
 
     private fun reviewStateKey(state: GiteaReviewState): String = when (state) {
