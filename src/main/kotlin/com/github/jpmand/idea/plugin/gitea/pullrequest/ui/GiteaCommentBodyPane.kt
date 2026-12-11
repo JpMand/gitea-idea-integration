@@ -18,7 +18,8 @@ import javax.swing.JEditorPane
 /**
  * A comment body as the Conversation tab and the diff/editor inlays both show it: the text as-is
  * (escaped, line breaks kept) right away, replaced by its rendered markdown once [render] returns.
- * An empty body shows a grey, italic "no description" note instead.
+ * An empty body shows a grey, italic "no description" note instead. A body is shown in a
+ * [giteaHtmlPane], where a `<br>` ends the line.
  *
  * [imageLoader] fetches the body's `<img>` sources; without one Swing loads them itself, with no
  * token, so images that need an account (attachments of a private repository) show as broken.
@@ -35,7 +36,7 @@ internal fun commentBodyPane(
             foreground = UIUtil.getContextHelpForeground()
         }
     }
-    val pane = SimpleHtmlPane(customImageLoader = imageLoader).apply { setHtmlBody(plainTextHtml(body)) }
+    val pane = giteaHtmlPane(imageLoader).apply { setHtmlBody(plainTextHtml(body)) }
     cs.launch {
         // Off the UI thread: callers' scopes usually run on it, and parsing many bodies there stutters.
         val html = withContext(Dispatchers.Default) { render(body) } ?: return@launch
