@@ -2,6 +2,7 @@ package com.github.jpmand.idea.plugin.gitea.data
 
 import com.github.jpmand.idea.plugin.gitea.api.GiteaApi
 import com.github.jpmand.idea.plugin.gitea.api.models.GiteaUser
+import com.github.jpmand.idea.plugin.gitea.api.rest.loadBytes
 import com.github.jpmand.idea.plugin.gitea.api.rest.loadImage
 import com.github.jpmand.idea.plugin.gitea.pullrequest.data.GiteaSharedLoads
 import com.intellij.collaboration.ui.html.AsyncHtmlImageLoader
@@ -67,7 +68,22 @@ class GiteaImageLoader(
             throw e
         }
 
-    private fun resolveImageSrc(baseUrl: URL?, src: String): URI {
+    /**
+     * The file of an `<img>` as the server sends it, for an editor tab; the token goes along as for
+     * [load].
+     */
+    suspend fun loadBytes(baseUrl: URL?, src: String): ByteArray =
+        try {
+            api.rest.loadBytes(resolveImageSrc(baseUrl, src).toString())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            LOG.warn("Failed to download the image from src $src", e)
+            throw e
+        }
+
+    /** Where an `<img>` [src] points, as [load] and [loadBytes] fetch it. */
+    fun resolveImageSrc(baseUrl: URL?, src: String): URI {
         val uri = URI.create(src)
         if (uri.isAbsolute) return uri
         // The trailing slash keeps a server sub-path for a src without a leading slash.

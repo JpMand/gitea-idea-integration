@@ -1,6 +1,7 @@
 package com.github.jpmand.idea.plugin.gitea.pullrequest.ui.timeline
 
 import com.github.jpmand.idea.plugin.gitea.api.models.*
+import com.github.jpmand.idea.plugin.gitea.data.GiteaImageLoader
 import com.github.jpmand.idea.plugin.gitea.pullrequest.review.GiteaSuggestionUtil
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.comment.GiteaPRCommentFieldFactory
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.comment.GiteaPRSubmittableTextViewModel
@@ -19,12 +20,12 @@ import com.intellij.collaboration.ui.codereview.comment.CodeReviewTextEditingVie
 import com.intellij.collaboration.ui.codereview.timeline.StatusMessageComponentFactory
 import com.intellij.collaboration.ui.codereview.timeline.StatusMessageType
 import com.intellij.collaboration.ui.codereview.timeline.TimelineDiffComponentFactory
-import com.intellij.collaboration.ui.html.AsyncHtmlImageLoader
 import com.intellij.collaboration.ui.icon.IconsProvider
 import com.intellij.diff.util.LineRange
 import com.intellij.ide.BrowserUtil
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
+import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -57,9 +58,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import java.awt.Component
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionListener
+import java.awt.event.MouseEvent
 import java.util.*
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -79,7 +82,7 @@ class GiteaPRTimelineItemComponentFactory(
     /** Renders a body to sanitized HTML via the server; null on failure (keep the fallback). */
     private val renderMarkdown: suspend (String) -> String?,
     /** Loads the images of rendered bodies through the PR's API client, see [commentBodyPane]. */
-    private val htmlImageLoader: AsyncHtmlImageLoader,
+    private val htmlImageLoader: GiteaImageLoader,
     /** The signed-in account's login — gates the edit/delete controls to a comment's own author
      * (Gitea's API exposes no `viewerCanUpdate`-style flag, so this is a client-side check). Null
      * when read anonymously: then no comment gets them. */
@@ -561,8 +564,33 @@ class GiteaPRTimelineItemComponentFactory(
     private fun commentUrlActions(url: String?): List<AnAction> =
         urlActions(url, "pull.request.action.view.comment.in.browser", "pull.request.action.copy.comment.url")
 
+    /**
+     * [actions] as [component]'s right-click menu. A right-click that an earlier listener has consumed shows
+     * nothing: the image menu of a comment body ([com.github.jpmand.idea.plugin.gitea.pullrequest.ui.installImageMenu])
+     * takes those on its images.
+     */
     private fun installMenu(component: JComponent, actions: List<AnAction>) {
-        if (actions.isNotEmpty()) PopupHandler.installPopupMenu(component, DefaultActionGroup(actions), "GiteaPRTimelinePopup")
+        if (actions.isEmpty()) return
+        val group = DefaultActionGroup(actions)
+        component.addMouseListener(object : PopupHandler() {
+            override fun mouseClicked(e: MouseEvent) {
+                if (!e.isConsumed) super.mouseClicked(e)
+            }
+
+            override fun mousePressed(e: MouseEvent) {
+                if (!e.isConsumed) super.mousePressed(e)
+            }
+
+            override fun mouseReleased(e: MouseEvent) {
+                if (!e.isConsumed) super.mouseReleased(e)
+            }
+
+            override fun invokePopup(comp: Component, x: Int, y: Int) {
+                ActionManager.getInstance().createActionPopupMenu("GiteaPRTimelinePopup", group).apply {
+                    setTargetComponent(component)
+                }.component.show(comp, x, y)
+            }
+        })
     }
 
     private fun urlActions(url: String?, openKey: String, copyKey: String): List<AnAction> {

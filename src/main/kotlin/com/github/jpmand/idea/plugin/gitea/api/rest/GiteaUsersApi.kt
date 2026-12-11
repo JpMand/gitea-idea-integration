@@ -45,3 +45,12 @@ suspend fun GiteaApi.loadImage(uri: String): Image {
   val request = request(uri).GET().build()
   return sendAndReadBody(request) { _, _ -> ImageIO.read(this) }
 }
+
+/** The body at [uri] as the server sends it, such as an image to open in an editor. */
+@Suppress("UnstableApiUsage")
+suspend fun GiteaApi.loadBytes(uri: String): ByteArray {
+  val request = request(uri).GET().build()
+  return withContext(Dispatchers.IO) {
+    sendAndReadBody(request) { _, _ -> readAllBytes() }
+  }
+}
