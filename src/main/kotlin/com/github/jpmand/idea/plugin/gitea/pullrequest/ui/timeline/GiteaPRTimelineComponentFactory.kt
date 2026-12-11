@@ -2,6 +2,7 @@ package com.github.jpmand.idea.plugin.gitea.pullrequest.ui.timeline
 
 import com.github.jpmand.idea.plugin.gitea.api.models.GiteaUser
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.comment.GiteaPRCommentFieldFactory
+import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.withoutMinimumWidth
 import com.github.jpmand.idea.plugin.gitea.util.GiteaBundle
 import com.intellij.collaboration.ui.LoadingLabel
 import com.intellij.collaboration.ui.SimpleHtmlPane
@@ -115,7 +116,7 @@ object GiteaPRTimelineComponentFactory {
 
         fun buildItem(item: GiteaPRTimelineItemViewModel): BuiltItem {
             val job = SupervisorJob(cs.coroutineContext[Job])
-            return BuiltItem(itemFactory.create(CoroutineScope(cs.coroutineContext + job), item), job)
+            return BuiltItem(withoutMinimumWidth(itemFactory.create(CoroutineScope(cs.coroutineContext + job), item)), job)
         }
 
         fun renderItems(items: List<GiteaPRTimelineItemViewModel>) {

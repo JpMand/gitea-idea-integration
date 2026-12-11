@@ -1,6 +1,7 @@
 package com.github.jpmand.idea.plugin.gitea.pullrequest
 
 import com.github.jpmand.idea.plugin.gitea.api.models.GiteaUser
+import com.github.jpmand.idea.plugin.gitea.api.rest.renderMarkdownAsHtml
 import com.github.jpmand.idea.plugin.gitea.authentication.GiteLoginUtil
 import com.github.jpmand.idea.plugin.gitea.data.GiteaImageLoader
 import com.github.jpmand.idea.plugin.gitea.pullrequest.review.GiteaPRReviewChanges
@@ -20,15 +21,11 @@ import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import java.beans.PropertyChangeListener
-import java.util.Date
+import java.util.*
 import javax.swing.JComponent
 
 private val LOG = logger<GiteaPRTimelineFileEditor>()
@@ -43,10 +40,17 @@ class GiteaPRTimelineFileEditor(
     private val cs = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val vm = GiteaPRTimelineViewModel(cs, project, file.pr, file.repository)
+    /** Loads avatars and the images in comment bodies, with the account's token when the image is on its server. */
+    private val imageLoader = GiteaImageLoader(file.ctx.api, file.ctx.avatarImages)
     private val avatarIconsProvider =
-        CachingIconsProvider(AsyncImageIconsProvider<GiteaUser>(cs, GiteaImageLoader(file.ctx.api, file.ctx.avatarImages)))
+        CachingIconsProvider(AsyncImageIconsProvider<GiteaUser>(cs, imageLoader))
     private val itemFactory = GiteaPRTimelineItemComponentFactory(
-        project, avatarIconsProvider, { m -> GiteaUtil.safeConvertMarkdownToHtml(m) },
+        project, avatarIconsProvider, { m ->
+            if(file.ctx.isAnonymous) { GiteaUtil.safeConvertMarkdownToHtml(m) }
+            //Not anonymous, delegate to server render
+            file.ctx.api.renderMarkdownAsHtml(file.repository.repositoryCoordinates.repositoryPath.toString(),"comment",m)
+        },
+        htmlImageLoader = imageLoader,
         currentUserLogin = file.ctx.account?.name,
         readOnly = file.ctx.isAnonymous,
         actionScope = cs,

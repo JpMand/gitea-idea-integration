@@ -2,6 +2,7 @@ package com.github.jpmand.idea.plugin.gitea.data
 
 import com.github.jpmand.idea.plugin.gitea.api.GiteaApi
 import com.github.jpmand.idea.plugin.gitea.api.models.GiteaUser
+import com.github.jpmand.idea.plugin.gitea.api.rest.loadBytes
 import com.github.jpmand.idea.plugin.gitea.api.rest.loadImage
 import com.github.jpmand.idea.plugin.gitea.pullrequest.data.GiteaSharedLoads
 import com.intellij.collaboration.ui.html.AsyncHtmlImageLoader
@@ -43,21 +44,52 @@ class GiteaImageLoader(
         }
 
     private suspend fun loadAvatar(uri: String): Image {
-        val image = load(null, uri)
+        val image = fetch(null, uri)
         val width = image.getWidth(null)
         return if (width > AVATAR_SIZE) ImageUtil.scaleImage(image, AVATAR_SIZE, AVATAR_SIZE * image.getHeight(null) / width) else image
     }
 
+    /**
+     * An `<img>` of a comment body, as a [SmoothScalingImage] so that it stays legible when the pane
+     * shrinks it to fit. The token goes along only when [src] is on the account's server (see
+     * `GiteaApi`), so an image hosted elsewhere is fetched anonymously. A relative [src], such as the
+     * `/attachments/<uuid>` links Gitea writes, is taken against [baseUrl] or else the server.
+     */
     override suspend fun load(baseUrl: URL?, src: String): Image =
+        SmoothScalingImage(ImageUtil.toBufferedImage(fetch(baseUrl, src)))
+
+    private suspend fun fetch(baseUrl: URL?, src: String): Image =
         try {
-            val uri = URI.create(src)
-            api.rest.loadImage(uri.toString())
+            api.rest.loadImage(resolveImageSrc(baseUrl, src).toString())
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             LOG.warn("Failed to load the image from src $src", e)
             throw e
         }
+
+    /**
+     * The file of an `<img>` as the server sends it, for an editor tab; the token goes along as for
+     * [load].
+     */
+    suspend fun loadBytes(baseUrl: URL?, src: String): ByteArray =
+        try {
+            api.rest.loadBytes(resolveImageSrc(baseUrl, src).toString())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            LOG.warn("Failed to download the image from src $src", e)
+            throw e
+        }
+
+    /** Where an `<img>` [src] points, as [load] and [loadBytes] fetch it. */
+    fun resolveImageSrc(baseUrl: URL?, src: String): URI {
+        val uri = URI.create(src)
+        if (uri.isAbsolute) return uri
+        // The trailing slash keeps a server sub-path for a src without a leading slash.
+        val base = baseUrl?.toURI() ?: URI.create(api.server.toString().trimEnd('/') + "/")
+        return base.resolve(uri)
+    }
 
     override fun createBaseIcon(key: GiteaUser?, iconSize: Int): Icon =
         IconUtil.resizeSquared(CollaborationToolsIcons.Review.DefaultAvatar, iconSize)

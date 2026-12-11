@@ -58,9 +58,10 @@ fun createSuggestionDiffBox(
             JBUI.Borders.customLineBottom(CodeReviewCommentUIUtil.COMMENT_BUBBLE_BORDER_COLOR),
             JBUI.Borders.empty(4, 8),
         )
+        // In the centre, so that in a narrow view it ends in "…" rather than going under the button.
         add(JBLabel(GiteaBundle.message("pull.request.suggestion.header")).apply {
             foreground = UIUtil.getContextHelpForeground()
-        }, BorderLayout.WEST)
+        }, BorderLayout.CENTER)
         if (onApply != null) {
             add(JButton(GiteaBundle.message("pull.request.action.apply.suggestion")).apply {
                 isOpaque = false
@@ -115,7 +116,7 @@ private class RoundedBubblePanel : JPanel(BorderLayout()) {
  */
 @Suppress("UnstableApiUsage")
 fun createSuggestionComponent(cs: CoroutineScope, project: Project, suggestion: GiteaSuggestion, onApply: () -> Unit): JComponent =
-    Wrapper(createSuggestionDiffBox(cs, project, suggestion, onApply)).apply {
+    Wrapper(withoutMinimumWidth(createSuggestionDiffBox(cs, project, suggestion, onApply))).apply {
         isOpaque = false
         border = JBUI.Borders.empty(4, 0)
     }
