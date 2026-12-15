@@ -1,12 +1,14 @@
 package com.github.jpmand.idea.plugin.gitea.pullrequest.ui.timeline
 
 import com.github.jpmand.idea.plugin.gitea.api.models.*
+import com.github.jpmand.idea.plugin.gitea.data.GiteaImageLoader
 import com.github.jpmand.idea.plugin.gitea.pullrequest.review.GiteaSuggestionUtil
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.comment.GiteaPRCommentFieldFactory
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.comment.GiteaPRSubmittableTextViewModel
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.commentBodyPane
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.createThreadCommentsPanel
 import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.withSuggestion
+import com.github.jpmand.idea.plugin.gitea.pullrequest.ui.withoutMinimumWidth
 import com.github.jpmand.idea.plugin.gitea.util.GiteaBundle
 import com.intellij.collaboration.messages.CollaborationToolsBundle
 import com.intellij.collaboration.ui.*
@@ -24,10 +26,8 @@ import com.intellij.diff.util.LineRange
 import com.intellij.ide.BrowserUtil
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
-import com.intellij.openapi.actionSystem.ActionUpdateThread
-import com.intellij.openapi.actionSystem.AnAction
-import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.application.UI
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.diff.impl.patch.PatchHunkUtil
 import com.intellij.openapi.diff.impl.patch.PatchReader
@@ -38,6 +38,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.HtmlBuilder
 import com.intellij.openapi.util.text.HtmlChunk
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vcs.VcsDataKeys
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
@@ -45,23 +46,27 @@ import com.intellij.ui.RoundedLineBorder
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.panels.Wrapper
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.text.DateFormatUtil
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
+import git4idea.GitRevisionNumber
+import git4idea.GitVcs
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
+import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionListener
+import java.awt.event.MouseEvent
 import java.util.*
 import javax.swing.JComponent
 import javax.swing.JPanel
+import kotlin.math.roundToInt
 
 private val LOG = logger<GiteaPRTimelineItemComponentFactory>()
 
@@ -77,6 +82,8 @@ class GiteaPRTimelineItemComponentFactory(
     private val avatars: IconsProvider<GiteaUser>,
     /** Renders a body to sanitized HTML via the server; null on failure (keep the fallback). */
     private val renderMarkdown: suspend (String) -> String?,
+    /** Loads the images of rendered bodies through the PR's API client, see [commentBodyPane]. */
+    private val htmlImageLoader: GiteaImageLoader,
     /** The signed-in account's login — gates the edit/delete controls to a comment's own author
      * (Gitea's API exposes no `viewerCanUpdate`-style flag, so this is a client-side check). Null
      * when read anonymously: then no comment gets them. */
@@ -108,7 +115,7 @@ class GiteaPRTimelineItemComponentFactory(
     fun create(cs: CoroutineScope, item: GiteaPRTimelineItemViewModel): JComponent = when (item) {
         is GiteaPRTimelineItemViewModel.Comment -> comment(cs, item)
         is GiteaPRTimelineItemViewModel.Review -> review(cs, item)
-        is GiteaPRTimelineItemViewModel.Commits -> commits(item)
+        is GiteaPRTimelineItemViewModel.Commits -> commits(cs, item)
         is GiteaPRTimelineItemViewModel.Event -> event(cs, item)
     }
 
@@ -133,7 +140,7 @@ class GiteaPRTimelineItemComponentFactory(
      */
     private fun review(cs: CoroutineScope, item: GiteaPRTimelineItemViewModel.Review): JComponent {
         val threads = item.threads.mapNotNull { thread -> threadItem(cs, thread) }
-        val body = item.body?.takeIf { it.isNotBlank() }?.let { commentBodyPane(cs, it, renderMarkdown) }
+        val body = item.body?.takeIf { it.isNotBlank() }?.let { commentBodyPane(cs, it, renderMarkdown, htmlImageLoader) }
         val actions = urlActions(item.htmlUrl, "pull.request.action.view.review.in.browser", "pull.request.action.copy.review.url")
         body?.let { installMenu(it, actions) }
         val content = if (body == null && threads.isEmpty()) {
@@ -165,10 +172,10 @@ class GiteaPRTimelineItemComponentFactory(
         StatusMessageType.SECONDARY_INFO -> JBColor.namedColor("Review.MetaInfo.StatusLine.Gray", ColorUtil.fromHex("9AA7B0B3"))
     }
 
-    private fun commits(item: GiteaPRTimelineItemViewModel.Commits): JComponent {
+    private fun commits(cs: CoroutineScope, item: GiteaPRTimelineItemViewModel.Commits): JComponent {
         // One status line around the whole list, as in the GitHub plugin, not one per commit.
         val list = VerticalListPanel(4).apply {
-            item.commits.forEach { c -> add(commitRow(c)) }
+            item.commits.forEach { c -> add(commitRow(c, cs)) }
         }
         val action = GiteaBundle.message(
             if (item.commits.size == 1) "pull.request.timeline.commit.added.one"
@@ -184,15 +191,44 @@ class GiteaPRTimelineItemComponentFactory(
                 titleTextPane(actorName(item.actor, item.rawActor), item.actor?.htmlUrl, item.timestamp, false, action = HtmlChunk.text(action)),
                 null,
             )
+            maxContentWidth = null
         }
     }
 
     /** One commit: hash (linked, opens the commit) + message title (plain text, not a link) on
-     * the first row, committer + commit time (formatted like the item headers) on a second. */
-    private fun commitRow(c: GiteaTimelineItem.Commit): JComponent {
-        val titleRow = HorizontalListPanel(6).apply {
-            add(ActionLink(c.shortSha) { onOpenCommit(c.sha) })
-            add(JBLabel(c.messageTitle))
+     * the first row, committer + commit time (formatted like the item headers) on a second. A title
+     * too long for the width there is ends in "…", the whole of it in its tooltip. */
+    private fun commitRow(c: GiteaTimelineItem.Commit, cs: CoroutineScope): JComponent {
+        val titleRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+            isOpaque = false
+
+            //Prepare sha link actions
+            val linkAction = ActionLink(c.shortSha) { onOpenCommit(c.sha) }
+            installMenu(linkAction, listOfNotNull(
+                ActionManager.getInstance().getAction("Vcs.Log.SelectInLog"),
+                c.htmlUrl?.let { url -> simpleAction("pull.request.action.open.commit.in.browser"){
+                    BrowserUtil.browse(url)
+                } }
+            ))
+
+            //Add sha link component while providing event data for Show In Vcs Log Action
+            add(UiDataProvider.wrapComponent(linkAction){
+                sink ->
+                sink[VcsDataKeys.VCS] = GitVcs.getKey()
+                sink[VcsDataKeys.VCS_REVISION_NUMBER] = GitRevisionNumber(c.sha)
+            }, BorderLayout.WEST)
+
+            //Render markdown
+            cs.launch {
+                val html = withContext(Dispatchers.Default) {
+                    renderMarkdown(c.messageTitle)
+                } ?: return@launch
+                withContext(Dispatchers.UI) {
+                    add(SimpleHtmlPane(html).apply {
+                        toolTipText = c.messageTitle
+                    }, BorderLayout.CENTER)
+                }
+            }
         }
         val metaRow = JBLabel("${actorName(c.actor, c.rawAuthor)} ${DateFormatUtil.formatPrettyDateTime(c.timestamp)}").apply {
             foreground = UIUtil.getContextHelpForeground()
@@ -214,7 +250,7 @@ class GiteaPRTimelineItemComponentFactory(
                 HtmlChunk.link(COMMIT_LINK_PREFIX + sha, sha.take(7)),
             )
         } else {
-            HtmlChunk.text(eventText(item))
+            HtmlChunk.raw(eventText(item))
         }
         return chatItem(item, emptyContent(), emptyList(), action = action)
     }
@@ -242,6 +278,7 @@ class GiteaPRTimelineItemComponentFactory(
             { size -> avatars.getIcon(item.actor, size) },
             content,
         ) {
+            maxContentWidth = (JBUIScale.DEF_SYSTEM_FONT_SIZE * 60).roundToInt()
             withHeader(
                 titleTextPane(actorName(item.actor), item.actor?.htmlUrl, item.timestamp, edited, action, menu = actions),
                 actionsPanel,
@@ -263,7 +300,7 @@ class GiteaPRTimelineItemComponentFactory(
         authorLogin: String?,
         body: String?,
     ): Pair<JComponent, JComponent?> {
-        val pane = commentBodyPane(cs, body, renderMarkdown)
+        val pane = commentBodyPane(cs, body, renderMarkdown, htmlImageLoader)
         if (id <= 0 || currentUserLogin == null || authorLogin != currentUserLogin) return pane to null
 
         val editVmFlow = MutableStateFlow<CodeReviewTextEditingViewModel?>(null)
@@ -535,7 +572,8 @@ class GiteaPRTimelineItemComponentFactory(
         val diffComponent = TimelineDiffComponentFactory.createDiffComponentIn(
             cs, project, EditorFactory.getInstance(), truncatedHunk, anchorRange,
         )
-        return TimelineDiffComponentFactory.createDiffWithHeader(cs, path, flowOf(ActionListener { onFileNameClick() }), diffComponent)
+        // Code doesn't wrap: without this, a long line would widen the thread, and the comments under it with it.
+        return withoutMinimumWidth(TimelineDiffComponentFactory.createDiffWithHeader(cs, path, flowOf(ActionListener { onFileNameClick() }), diffComponent))
     }
 
     private fun reviewStateKey(state: GiteaReviewState): String = when (state) {
@@ -558,8 +596,33 @@ class GiteaPRTimelineItemComponentFactory(
     private fun commentUrlActions(url: String?): List<AnAction> =
         urlActions(url, "pull.request.action.view.comment.in.browser", "pull.request.action.copy.comment.url")
 
+    /**
+     * [actions] as [component]'s right-click menu. A right-click that an earlier listener has consumed shows
+     * nothing: the image menu of a comment body ([com.github.jpmand.idea.plugin.gitea.pullrequest.ui.installImageMenu])
+     * takes those on its images.
+     */
     private fun installMenu(component: JComponent, actions: List<AnAction>) {
-        if (actions.isNotEmpty()) PopupHandler.installPopupMenu(component, DefaultActionGroup(actions), "GiteaPRTimelinePopup")
+        if (actions.isEmpty()) return
+        val group = DefaultActionGroup(actions)
+        component.addMouseListener(object : PopupHandler() {
+            override fun mouseClicked(e: MouseEvent) {
+                if (!e.isConsumed) super.mouseClicked(e)
+            }
+
+            override fun mousePressed(e: MouseEvent) {
+                if (!e.isConsumed) super.mousePressed(e)
+            }
+
+            override fun mouseReleased(e: MouseEvent) {
+                if (!e.isConsumed) super.mouseReleased(e)
+            }
+
+            override fun invokePopup(comp: Component, x: Int, y: Int) {
+                ActionManager.getInstance().createActionPopupMenu("GiteaPRTimelinePopup", group).apply {
+                    setTargetComponent(component)
+                }.component.show(comp, x, y)
+            }
+        })
     }
 
     private fun urlActions(url: String?, openKey: String, copyKey: String): List<AnAction> {
@@ -609,6 +672,8 @@ class GiteaPRTimelineItemComponentFactory(
         GiteaTimelineItem.Event.Kind.REVIEW_REQUEST_REMOVED ->
             GiteaBundle.message("pull.request.timeline.event.review.request.removed", item.user?.login ?: "")
         GiteaTimelineItem.Event.Kind.REVIEW_DISMISSED -> GiteaBundle.message("pull.request.timeline.event.review.dismissed")
+        GiteaTimelineItem.Event.Kind.MARKED_AS_READY -> GiteaBundle.message("pull.request.timeline.event.ready")
+        GiteaTimelineItem.Event.Kind.MARKED_AS_WIP -> GiteaBundle.message("pull.request.timeline.event.wip")
         GiteaTimelineItem.Event.Kind.TITLE_CHANGED -> GiteaBundle.message("pull.request.timeline.event.title.changed", item.oldValue ?: "n/a", item.newValue ?: "n/a")
         GiteaTimelineItem.Event.Kind.BASE_BRANCH_CHANGED ->
             GiteaBundle.message("pull.request.timeline.event.base.changed", item.oldValue ?: "", item.newValue ?: "")

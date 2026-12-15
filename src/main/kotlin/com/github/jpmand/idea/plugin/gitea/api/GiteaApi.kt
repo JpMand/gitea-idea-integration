@@ -32,13 +32,11 @@ internal class GiteaApiImpl(
 
   override val rest: GiteaApi.Rest =
     RestImpl(
-      GiteaApiRequestLogging(
-        JsonHttpApiHelper(
-          LOG,
-          this,
-          GiteaJsonDeSerializer,
-          GiteaJsonDeSerializer
-        )
+      JsonHttpApiHelper(
+        LOG,
+        this,
+        GiteaJsonDeSerializer,
+        GiteaJsonDeSerializer
       )
     )
 

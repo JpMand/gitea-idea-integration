@@ -1,5 +1,7 @@
 package com.github.jpmand.idea.plugin.gitea.api.rest.dto
 
+import com.fasterxml.jackson.annotation.JsonProperty
+
 
 /**
  * MarkdownOption markdown options
@@ -10,12 +12,12 @@ package com.github.jpmand.idea.plugin.gitea.api.rest.dto
  */
 data class MarkdownOption(
     /* URL path for rendering issue, media and file links Expected format: /subpath/{user}/{repo}/src/{branch, commit, tag}/{identifier/path}/{file/dir} */
-    val context: String? = null,
+    @JsonProperty("Context") val context: String? = null,
     /* Mode to render (markdown, comment, wiki, file) */
-    val mode: String? = null,
+    @JsonProperty("Mode") val mode: String? = null,
     /* Text markdown to render */
-    val text: String? = null,
+    @JsonProperty("Text") val text: String? = null,
     /* Is it a wiki page? (use mode=wiki instead) */
-    val wiki: Boolean? = null,
+    @JsonProperty("Wiki") val wiki: Boolean? = null,
 )
 

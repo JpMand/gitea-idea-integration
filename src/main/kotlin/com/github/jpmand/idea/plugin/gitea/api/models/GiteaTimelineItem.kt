@@ -104,6 +104,9 @@ sealed interface GiteaTimelineItem {
             UNPINNED,
             AUTO_MERGE_SCHEDULED,
             AUTO_MERGE_CANCELLED,
+            // Local Kinds that indicate if title change is only Draft status change
+            MARKED_AS_WIP,
+            MARKED_AS_READY
         }
     }
 }

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- When logged in, comments are rendered by the Gitea server, with automatic reference linking (e.g: mentions, issues).
+- Images in description & comments are supported: images automatically scale for available width and 
+  context-menu allows opening either in browser or as new editor tab. 
+
 ### Fixed
 
 - Fix an IDE error ("Attempt to take write-intent lock") when opening the Submit Review popup, and the same error
