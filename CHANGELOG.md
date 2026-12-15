@@ -2,7 +2,7 @@
 
 # Gitea PR & Code Review Changelog
 
-## [Unreleased]
+## [1.2.1]  - 2026-12-15
 
 ### Added
 
@@ -95,6 +95,7 @@ First public pre-release.
 - Requires Gitea 1.27 or later and IntelliJ IDEA 2026.2
 
 [Unreleased]: https://github.com/JpMand/gitea-idea-integration/compare/1.2.0...HEAD
+[1.2.1]: https://github.com/JpMand/gitea-idea-integration/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/JpMand/gitea-idea-integration/compare/1.1.1...1.2.0
 [1.1.1]: https://github.com/JpMand/gitea-idea-integration/compare/1.1.0...1.1.1
 [1.1.0]: https://github.com/JpMand/gitea-idea-integration/compare/1.0.0-alpha...1.1.0
