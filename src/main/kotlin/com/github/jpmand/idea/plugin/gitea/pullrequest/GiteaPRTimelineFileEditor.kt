@@ -48,7 +48,7 @@ class GiteaPRTimelineFileEditor(
         project, avatarIconsProvider, { m ->
             if(file.ctx.isAnonymous) { GiteaUtil.safeConvertMarkdownToHtml(m) }
             //Not anonymous, delegate to server render
-            file.ctx.api.renderMarkdownAsHtml(file.repository.repositoryCoordinates.repositoryPath.toString(),"comment",m)
+            else { file.ctx.api.renderMarkdownAsHtml(file.repository.repositoryCoordinates.repositoryPath.toString(),"comment",m) }
         },
         htmlImageLoader = imageLoader,
         currentUserLogin = file.ctx.account?.name,
